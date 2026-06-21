@@ -3,7 +3,7 @@ from datetime import datetime
 from data_loader import load_data
 from statistical_tests import run_tests, run_change_point_detection
 from visuals import plot_correlation_matrix
-from model_forecast import run_forecasting_pipeline
+from model_forecast import train_models, generate_forward_forecast_v2
 
 
 def main():
@@ -52,16 +52,58 @@ def main():
         datetime(2024, 6, 11),
         datetime(2026, 1, 27)
     ]
-    forecasts = run_forecasting_pipeline(
-        alerts_daily_df=alerts_daily_df,
+
+    model, feature_cols = train_models(
+        alerts_daily_df,
         target_region="Kyiv City",
         holidays=holidays,
-        production_map=production_map,
-        kyiv_breaks=kyiv_breaks_for_regime_feature
+        production_map=production_map
     )
 
-    print("\n--- Forecast Results ---")
-    print(forecasts)
+    forecasts = generate_forward_forecast_v2(
+        df=alerts_daily_df,
+        model=model,
+        feature_columns=feature_cols,
+        target_region="Kyiv City",
+        production_map=production_map,
+        holidays=holidays,
+        forecast_days=3
+    )
+    plot_forecast_with_history(alerts_daily_df, forecasts, "Kyiv City")
+
+
+import matplotlib.pyplot as plt
+
+def plot_forecast_with_history(df, forecasts_df, target_region, last_n_days=30):
+
+    plt.figure(figsize=(12, 6))
+
+    history = df[target_region].iloc[-last_n_days:]
+
+    plt.plot(
+        history.index,
+        history.values,
+        label="History",
+        color="blue",
+        alpha=0.7
+    )
+
+    plt.plot(
+        forecasts_df.index,
+        forecasts_df["predicted_alerts"],
+        label="Forecast",
+        color="red",
+        linestyle="--",
+        marker="o"
+    )
+
+    plt.title(f"{target_region} - Forecast vs History")
+    plt.grid(True)
+    plt.ylabel("Duration (min)")
+    plt.legend()
+    plt.tight_layout()
+
+    plt.show()
 
 if __name__ == "__main__":
     main()

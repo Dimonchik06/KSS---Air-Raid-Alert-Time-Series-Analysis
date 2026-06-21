@@ -1,202 +1,192 @@
 import pandas as pd
 import numpy as np
-import matplotlib.pyplot as plt
-from datetime import datetime, timedelta
+from datetime import timedelta
 
-from lightgbm import LGBMRegressor, LGBMClassifier, log_evaluation
-from sklearn.metrics import mean_absolute_error, r2_score, mean_squared_error
-from sklearn.preprocessing import StandardScaler
-from statsmodels.genmod.generalized_estimating_equations import GEE
-from statsmodels.genmod.families import Poisson
-from statsmodels.genmod.cov_struct import Independence
+from lightgbm import LGBMRegressor, LGBMClassifier
+from sklearn.metrics import mean_absolute_error, r2_score
 
 
 # =========================================================
-# PLOTTING
+# FEATURE ENGINEERING (same idea as your old v2)
 # =========================================================
-def plot_forecast(df_historical, forecasts_df, target_region):
-    plt.figure(figsize=(15, 7))
+def build_features_v2_historical(df, target_region, production_map, holidays):
 
-    plt.plot(df_historical.index, df_historical[target_region],
-             label="Actual", alpha=0.7)
+    df = df.copy()
+    df.index = pd.to_datetime(df.index)
 
-    plt.plot(forecasts_df.index, forecasts_df['predicted_alerts'],
-             label="Forecast", linestyle="--", marker="o", color="red")
+    X = pd.DataFrame(index=df.index)
 
-    plt.title(f"Forecast - {target_region}")
-    plt.legend()
-    plt.grid()
-    plt.tight_layout()
-    return plt.gcf(), plt.gca()
-
-
-# =========================================================
-# FEATURE ENGINEERING (UNCHANGED LOGIC, FIXED INTEGRATION)
-# =========================================================
-def build_features_v3_directional(df_data, target_region, holidays,
-                                  production_map, kyiv_breaks_param=None):
-
-    X = pd.DataFrame(index=df_data.index)
-
-    # ---------------- LAGS ----------------
-    X[f'{target_region}_lag_1'] = df_data[target_region].shift(1)
-    X[f'{target_region}_lag_7'] = df_data[target_region].shift(7)
-    X[f'{target_region}_lag_14'] = df_data[target_region].shift(14)
+    # ---------------- TARGET LAGS (kept but smoothed via history) ----------------
+    X[f'{target_region}_lag_1'] = df[target_region].shift(1)
+    X[f'{target_region}_lag_7'] = df[target_region].shift(7)
+    X[f'{target_region}_lag_14'] = df[target_region].shift(14)
 
     # ---------------- NATIONAL CONTEXT ----------------
-    national = df_data.drop(columns=[target_region]).sum(axis=1)
+    other_regions = [c for c in df.columns if c != target_region]
 
-    X['national_alert_jump'] = national.diff().fillna(0)
-    X['national_std_7d'] = national.rolling(7).std().fillna(0).shift(1)
-    X['national_alert_lag_1'] = national.shift(1)
-    X['national_alert_lag_7'] = national.shift(7)
+    if len(other_regions) > 0:
+        national = df[other_regions].sum(axis=1)
+    else:
+        national = df[target_region]
 
-    X['alert_density_lag_1'] = (df_data > 0).sum(axis=1).shift(1)
+    X['national_mean'] = national.rolling(7).mean()
+    X['national_std'] = national.rolling(7).std()
+    X['national_jump'] = national.diff()
+
+    # ---------------- REGION ACTIVITY ----------------
+    X['region_density'] = (df > 0).sum(axis=1)
+    X['region_density_lag'] = X['region_density'].shift(1)
 
     # ---------------- CALENDAR ----------------
-    X['day_of_week'] = df_data.index.dayofweek
-    X['is_weekend'] = df_data.index.dayofweek.isin([4,5,6]).astype(int)
-    X['month'] = df_data.index.month
-    X['is_holiday'] = df_data.index.isin(pd.to_datetime(holidays)).astype(int)
+    X['day_of_week'] = df.index.dayofweek
+    X['month'] = df.index.month
+    X['is_weekend'] = (df.index.dayofweek >= 5).astype(int)
+
+    holiday_set = set(pd.to_datetime(holidays).date)
+    X['is_holiday'] = [int(d.date() in holiday_set) for d in df.index]
 
     # ---------------- PRODUCTION ----------------
-    X['missile_production'] = df_data.index.to_period('M').astype(str).map(production_map)
-    X['missile_production'] = X['missile_production'].fillna(X['missile_production'].mean())
+    X['missile_production'] = df.index.to_period('M').astype(str).map(production_map)
+    X['missile_production'] = X['missile_production'].fillna(
+        pd.Series(list(production_map.values())).mean()
+    )
 
-    # ---------------- REGIME ----------------
+    # ---------------- REGIME (simple version) ----------------
     X['regime'] = 0
-    if kyiv_breaks_param:
-        breaks = pd.to_datetime(kyiv_breaks_param)
-        for i, b in enumerate(breaks, 1):
-            X.loc[X.index >= b, 'regime'] = i
+    X.loc[X.index >= '2024-06-01', 'regime'] = 1
+    X.loc[X.index >= '2025-01-01', 'regime'] = 2
 
     return X
 
 
 # =========================================================
-# TRAINING PIPELINE
+# TRAINING PIPELINE (simple + stable)
 # =========================================================
-def run_model_pipeline(alerts_daily_df, target_region,
-                       holidays, production_map,
-                       kyiv_breaks):
+def train_models(alerts_daily_df, target_region, holidays, production_map):
 
-    df = alerts_daily_df.copy()
-
-    X = build_features_v3_directional(
-        df, target_region, holidays,
-        production_map, kyiv_breaks
+    X = build_features_v2_historical(
+        alerts_daily_df,
+        target_region,
+        production_map,
+        holidays
     )
 
-    y = df[target_region]
+    y = alerts_daily_df[target_region]
 
-    combined = pd.concat([X, y], axis=1).dropna()
-    X = combined.drop(columns=[target_region])
-    y = combined[target_region]
+    data = pd.concat([X, y], axis=1).dropna()
+
+    X = data.drop(columns=[target_region])
+    y = data[target_region]
 
     split = int(len(X) * 0.8)
 
     X_train, X_test = X.iloc[:split], X.iloc[split:]
     y_train, y_test = y.iloc[:split], y.iloc[split:]
 
-    # =====================================================
-    # MODEL 1: POISSON GLM (kept but simplified)
-    # =====================================================
-    scaler = StandardScaler()
-    X_train_s = scaler.fit_transform(X_train)
-    X_test_s = scaler.transform(X_test)
-
-    glm = GEE(
-        y_train,
-        X_train_s,
-        family=Poisson(),
-        groups=np.ones(len(y_train)),
-        cov_struct=Independence()
-    ).fit()
-
-    pred_glm = glm.predict(X_test_s)
-
-    print("GLM MAE:", mean_absolute_error(y_test, pred_glm))
-
-
-    # =====================================================
-    # MODEL 2: LIGHTGBM DIRECT (MAIN MODEL)
-    # =====================================================
+    # ---------------- REGRESSION MODEL ----------------
     reg = LGBMRegressor(
-        n_estimators=150,
+        n_estimators=200,
         learning_rate=0.05,
         objective='poisson',
-        random_state=42,
-        verbose=-1
+        random_state=42
     )
 
     reg.fit(X_train, y_train)
 
-    pred = reg.predict(X_test)
+    preds = reg.predict(X_test)
 
-    bias = (pred - y_test).mean()
-    pred_debiased = np.clip(pred - bias, 0, None)
+    print("MAE:", mean_absolute_error(y_test, preds))
+    print("R2:", r2_score(y_test, preds))
 
-    print("LGBM MAE:", mean_absolute_error(y_test, pred_debiased))
-    print("LGBM R2:", r2_score(y_test, pred_debiased))
-
-    return reg, bias, X, y
+    return reg, X.columns
 
 
 # =========================================================
-# FORWARD FORECAST (FIXED TO MATCH TRAINING FEATURES)
+# FORECAST (YOUR OLD STYLE — HISTORICAL AVERAGES)
 # =========================================================
-def generate_forward_forecast(df, model, bias,
-                              target_region,
-                              holidays,
-                              production_map,
-                              kyiv_breaks,
-                              forecast_days=3):
-
+def generate_forward_forecast_v2(
+        df,
+        model,
+        feature_columns,
+        target_region,
+        production_map,
+        holidays,
+        forecast_days=3
+):
+    df = df.copy()
+    df.index = pd.to_datetime(df.index)
     last_date = df.index[-1]
-    dates = [last_date + timedelta(days=i+1) for i in range(forecast_days)]
-
-    # rebuild feature template from last window
-    base_features = build_features_v3_directional(
-        df, target_region, holidays,
-        production_map, kyiv_breaks
+    forecast_dates = pd.date_range(
+        start=last_date + pd.Timedelta(days=1),
+        periods=forecast_days,
+        freq='D'
     )
-
-    feature_cols = base_features.columns
 
     forecasts = []
 
-    for d in dates:
+    for d in forecast_dates:
 
-        temp = pd.DataFrame(index=[d])
+        dow = d.dayofweek
+        month = d.month
 
-        # approximate stable values (NO fake lag averages)
-        last = df[target_region].iloc[-1]
+        X_future = {}
 
-        temp[f'{target_region}_lag_1'] = last
-        temp[f'{target_region}_lag_7'] = last
-        temp[f'{target_region}_lag_14'] = last
+        # ---------------- HISTORICAL SEASONAL TARGET ----------------
+        mask = (df.index.dayofweek == dow) & (df.index.month == month)
 
-        national = df.drop(columns=[target_region]).sum(axis=1).iloc[-1]
+        if mask.sum() > 0:
+            base = df.loc[mask, target_region].mean()
+        else:
+            base = df[target_region].mean()
 
-        temp['national_alert_jump'] = 0
-        temp['national_std_7d'] = 0
-        temp['national_alert_lag_1'] = national
-        temp['national_alert_lag_7'] = national
+        X_future[f'{target_region}_lag_1'] = base
+        X_future[f'{target_region}_lag_7'] = df[target_region].mean()
+        X_future[f'{target_region}_lag_14'] = df[target_region].mean()
 
-        temp['alert_density_lag_1'] = (df > 0).sum(axis=1).iloc[-1]
+        # ---------------- NATIONAL CONTEXT ----------------
+        other = [c for c in df.columns if c != target_region]
 
-        temp['day_of_week'] = d.dayofweek
-        temp['is_weekend'] = int(d.dayofweek >= 5)
-        temp['month'] = d.month
-        temp['is_holiday'] = int(d in pd.to_datetime(holidays).date)
+        if len(other) > 0:
+            nat = df[other].sum(axis=1)
+        else:
+            nat = df[target_region]
 
-        temp['missile_production'] = production_map.get(d.strftime('%Y-%m'), 150)
+        X_future['national_mean'] = nat.mean()
+        X_future['national_std'] = nat.std()
+        X_future['national_jump'] = 0
 
-        temp['regime'] = 0
+        # ---------------- REGION ACTIVITY ----------------
+        X_future['region_density'] = (df > 0).sum(axis=1).mean()
+        X_future['region_density_lag'] = (df > 0).sum(axis=1).mean()
 
-        temp = temp.reindex(columns=feature_cols, fill_value=0)
+        # ---------------- CALENDAR ----------------
+        X_future['day_of_week'] = dow
+        X_future['month'] = month
+        X_future['is_weekend'] = int(dow >= 5)
 
-        pred = model.predict(temp)[0] - bias
+        holiday_set = set(pd.to_datetime(holidays).date)
+        X_future['is_holiday'] = int(d.date() in holiday_set)
+
+        # ---------------- PRODUCTION ----------------
+        key = d.strftime('%Y-%m')
+        X_future['missile_production'] = production_map.get(
+            key,
+            np.mean(list(production_map.values()))
+        )
+
+        # ---------------- REGIME ----------------
+        X_future['regime'] = 0
+        if d >= pd.Timestamp('2024-06-01'):
+            X_future['regime'] = 1
+        if d >= pd.Timestamp('2025-01-01'):
+            X_future['regime'] = 2
+
+        # ---------------- ALIGN ----------------
+        X_future = pd.DataFrame([X_future], index=[d])
+        X_future = X_future.reindex(columns=feature_columns, fill_value=0)
+
+        # ---------------- PREDICT ----------------
+        pred = model.predict(X_future)[0]
         pred = max(0, pred)
 
         forecasts.append({
@@ -205,30 +195,3 @@ def generate_forward_forecast(df, model, bias,
         })
 
     return pd.DataFrame(forecasts).set_index("date")
-
-
-def run_forecasting_pipeline(alerts_daily_df,
-                             target_region,
-                             holidays,
-                             production_map,
-                             kyiv_breaks):
-
-    model, bias, X, y = run_model_pipeline(
-        alerts_daily_df,
-        target_region,
-        holidays,
-        production_map,
-        kyiv_breaks
-    )
-
-    forecasts = generate_forward_forecast(
-        df=alerts_daily_df,
-        model=model,
-        bias=bias,
-        target_region=target_region,
-        holidays=holidays,
-        production_map=production_map,
-        kyiv_breaks=kyiv_breaks
-    )
-
-    return forecasts
