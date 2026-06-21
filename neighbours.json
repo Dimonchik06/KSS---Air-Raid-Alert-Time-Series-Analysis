@@ -1,0 +1,30 @@
+{
+  "neighbours": {
+    "Cherkaska": ["Kyivska", "Poltavska", "Kirovohradska", "Vinnytska"],
+    "Chernihivska": ["Kyivska", "Poltavska", "Sumska"],
+    "Chernivetska": ["Ivano-Frankivska", "Ternopilska", "Khmelnytska", "Vinnytska"],
+    "Dnipropetrovska": ["Poltavska", "Kharkivska", "Donetska", "Zaporizka", "Khersonska", "Mykolaivska", "Kirovohradska"],
+    "Donetska": ["Kharkivska", "Luhanska", "Zaporizka", "Dnipropetrovska"],
+    "Ivano-Frankivska": ["Lvivska", "Zakarpatska", "Ternopilska", "Chernivetska"],
+    "Kharkivska": ["Sumska", "Chernihivska", "Poltavska", "Dnipropetrovska", "Donetska", "Luhanska"],
+    "Khersonska": ["Dnipropetrovska", "Zaporizka", "Mykolaivska"],
+    "Khmelnytska": ["Ternopilska", "Rivnenska", "Zhytomyrska", "Vinnytska", "Chernivetska"],
+    "Kirovohradska": ["Cherkaska", "Poltavska", "Dnipropetrovska", "Mykolaivska", "Odeska", "Vinnytska"],
+    "Kyivska": ["Zhytomyrska", "Rivnenska", "Chernihivska", "Poltavska", "Cherkaska", "Vinnytska"],
+    "Krym (Crimea)": ["Khersonska"],
+    "Luhanska": ["Kharkivska", "Donetska"],
+    "Lvivska": ["Volynska", "Rivnenska", "Ternopilska", "Ivano-Frankivska", "Zakarpatska"],
+    "Mykolaivska": ["Odeska", "Kirovohradska", "Dnipropetrovska", "Khersonska"],
+    "Odeska": ["Vinnytska", "Kirovohradska", "Mykolaivska"],
+    "Poltavska": ["Sumska", "Kharkivska", "Dnipropetrovska", "Kirovohradska", "Cherkaska", "Kyivska", "Chernihivska"],
+    "Rivnenska": ["Volynska", "Zhytomyrska", "Khmelnytska", "Ternopilska", "Lvivska"],
+    "Sevastopilska": ["Krym (Crimea)"],
+    "Sumska": ["Chernihivska", "Poltavska", "Kharkivska"],
+    "Ternopilska": ["Lvivska", "Rivnenska", "Khmelnytska", "Chernivetska", "Ivano-Frankivska"],
+    "Vinnytska": ["Khmelnytska", "Zhytomyrska", "Kyivska", "Cherkaska", "Kirovohradska", "Odeska", "Chernivetska"],
+    "Volynska": ["Rivnenska", "Lvivska"],
+    "Zakarpatska": ["Lvivska", "Ivano-Frankivska"],
+    "Zaporizka": ["Donetska", "Dnipropetrovska", "Khersonska"],
+    "Zhytomyrska": ["Rivnenska", "Kyivska", "Vinnytska", "Khmelnytska"]
+  }
+}
